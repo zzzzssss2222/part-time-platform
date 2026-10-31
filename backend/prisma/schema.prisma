@@ -1,0 +1,20 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Job {
+  id       Int    @id @default(autoincrement())
+  title    String
+  salary   String
+  location String
+  time     String
+  type     String
+
+  @@map("jobs")
+}

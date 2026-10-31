@@ -1,139 +1,164 @@
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
+
+interface Job {
+  id: number
+  title: string
+  salary: string
+  location: string
+  time: string
+  type: string
+}
 
 const keyword = ref('')
+const jobs = ref<Job[]>([])
+const loading = ref(false)
+const errorMessage = ref('')
 
-const jobs = [
-  {
-    title: '周末餐厅服务员',
-    salary: '150–200 元/天',
-    location: '上海 · 静安区',
-    time: '周末兼职',
-    type: '餐饮服务',
-  },
-  {
-    title: '电商仓库打包员',
-    salary: '22–28 元/小时',
-    location: '上海 · 闵行区',
-    time: '晚班兼职',
-    type: '仓储物流',
-  },
-  {
-    title: '商场活动协助',
-    salary: '180 元/天',
-    location: '上海 · 徐汇区',
-    time: '短期兼职',
-    type: '活动执行',
-  },
-]
+async function loadJobs() {
+  loading.value = true
+  errorMessage.value = ''
 
-const filteredJobs = () => {
-  const text = keyword.value.trim().toLowerCase()
+  try {
+    const params = new URLSearchParams()
 
-  if (!text) return jobs
+    if (keyword.value.trim()) {
+      params.set('keyword', keyword.value.trim())
+    }
 
-  return jobs.filter((job) =>
-    `${job.title} ${job.location} ${job.type}`
-      .toLowerCase()
-      .includes(text),
-  )
+    const query = params.toString()
+    const url = query ? `/api/jobs?${query}` : '/api/jobs'
+
+    const response = await fetch(url)
+
+    if (!response.ok) {
+      throw new Error(`请求失败，HTTP 状态码：${response.status}`)
+    }
+
+    const result = await response.json()
+
+    if (!result.success || !Array.isArray(result.data)) {
+      throw new Error('后端返回的数据格式不正确')
+    }
+
+    jobs.value = result.data
+  } catch (error) {
+    console.error('加载岗位失败：', error)
+    errorMessage.value =
+      '岗位加载失败，请确认后端服务正在运行，然后重试。'
+  } finally {
+    loading.value = false
+  }
 }
+
+function resetSearch() {
+  keyword.value = ''
+  loadJobs()
+}
+
+// 页面打开时，自动加载岗位列表
+onMounted(() => {
+  loadJobs()
+})
 </script>
 
 <template>
   <div class="page">
-    <header class="navbar">
-      <a class="brand" href="#">兼职直聘</a>
-      <nav>
-        <a href="#jobs">找兼职</a>
-        <a href="#employer">商家招聘</a>
-        <button class="login">登录 / 注册</button>
-      </nav>
+    <header class="topbar">
+      <a class="brand" href="/">兼职直聘</a>
+      <span class="topbar-note">找靠谱兼职，从这里开始</span>
     </header>
 
-    <main>
+    <main class="container">
       <section class="hero">
-        <p class="eyebrow">PART-TIME JOBS · FIND YOUR NEXT OPPORTUNITY</p>
-        <h1>找到合适的兼职，<br />让每一份时间都有价值。</h1>
-        <p class="subtitle">
-          汇集多种兼职机会，让找工作更简单。
-        </p>
+        <p class="eyebrow">PART-TIME JOBS</p>
+        <h1>找到适合你的兼职工作</h1>
+        <p class="subtitle">岗位信息清晰，求职更简单。</p>
 
-        <form class="search" @submit.prevent>
+        <form class="search-bar" @submit.prevent="loadJobs">
           <input
             v-model="keyword"
-            placeholder="试试搜索：服务员、仓库、活动"
-            aria-label="搜索兼职岗位"
+            aria-label="搜索岗位"
+            placeholder="试试搜索：服务员、仓库、上海"
           />
-          <button type="submit">搜索兼职</button>
+          <button type="submit" :disabled="loading">
+            {{ loading ? '搜索中...' : '搜索岗位' }}
+          </button>
         </form>
 
-        <p class="hint">餐饮服务 · 仓储物流 · 活动执行</p>
+        <button
+          v-if="keyword"
+          class="reset-button"
+          type="button"
+          @click="resetSearch"
+        >
+          清空搜索
+        </button>
       </section>
 
-      <section id="jobs" class="jobs-section">
+      <section class="jobs-section">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">EXPLORE OPPORTUNITIES</p>
-            <h2>精选兼职岗位</h2>
+            <h2>推荐兼职</h2>
+            <p>发现适合你的工作机会</p>
           </div>
-          <span>{{ filteredJobs().length }} 个岗位</span>
+          <span class="job-count">共 {{ jobs.length }} 个岗位</span>
         </div>
 
-        <div v-if="filteredJobs().length" class="job-list">
-          <article
-            v-for="job in filteredJobs()"
-            :key="job.title"
-            class="job-card"
-          >
-            <div class="job-top">
-              <div>
-                <span class="job-type">{{ job.type }}</span>
+        <div v-if="loading" class="notice">
+          正在加载岗位，请稍候...
+        </div>
+
+        <div v-else-if="errorMessage" class="notice error">
+          <p>{{ errorMessage }}</p>
+          <button type="button" @click="loadJobs">重新加载</button>
+        </div>
+
+        <div v-else-if="jobs.length === 0" class="notice">
+          暂无匹配岗位，试试其他关键词吧。
+        </div>
+
+        <div v-else class="job-list">
+          <article v-for="job in jobs" :key="job.id" class="job-card">
+            <div class="job-main">
+              <div class="job-title-row">
                 <h3>{{ job.title }}</h3>
+                <strong class="salary">{{ job.salary }}</strong>
               </div>
-              <strong>{{ job.salary }}</strong>
+
+              <div class="job-tags">
+                <span>{{ job.time }}</span>
+                <span>{{ job.type }}</span>
+              </div>
+
+              <p class="location">📍 {{ job.location }}</p>
             </div>
-            <div class="job-meta">
-              <span>{{ job.location }}</span>
-              <span>{{ job.time }}</span>
+
+            <div class="job-action">
+              <span class="job-status">招聘中</span>
             </div>
-            <button class="detail" type="button">查看岗位</button>
           </article>
         </div>
-
-        <p v-else class="empty">没有找到匹配的岗位，试试其他关键词。</p>
       </section>
 
-      <section id="employer" class="employer">
-        <div>
-          <p class="eyebrow">FOR EMPLOYERS</p>
-          <h2>正在招兼职人员？</h2>
-          <p>让合适的人才更快找到你的岗位。</p>
-        </div>
-        <button type="button">发布招聘</button>
-      </section>
+      <footer class="footer">
+        兼职直聘 · 让找兼职更简单
+      </footer>
     </main>
-
-    <footer>兼职直聘 · 让兼职招聘更简单</footer>
   </div>
 </template>
 
 <style>
-:root {
-  font-family: Inter, "Microsoft YaHei", sans-serif;
-  color: #17251f;
-  background: #f7f8f5;
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-}
-
 * {
   box-sizing: border-box;
 }
 
 body {
   margin: 0;
+  background: #f6f8f7;
+  color: #202b26;
+  font-family: Arial, "Microsoft YaHei", sans-serif;
 }
 
 button,
@@ -145,236 +170,239 @@ button {
   cursor: pointer;
 }
 
-.navbar {
-  height: 72px;
-  padding: 0 8%;
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.topbar {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  background: white;
-  border-bottom: 1px solid #e9ede8;
+  justify-content: space-between;
+  padding: 20px max(24px, calc((100% - 1080px) / 2));
+  background: #fff;
+  border-bottom: 1px solid #e8eeea;
 }
 
 .brand {
+  color: #16845b;
   font-size: 23px;
   font-weight: 800;
-  color: #16764b;
   text-decoration: none;
 }
 
-.navbar nav {
-  display: flex;
-  align-items: center;
-  gap: 28px;
+.topbar-note,
+.subtitle,
+.section-heading p {
+  color: #77847d;
+  font-size: 14px;
 }
 
-.navbar nav a {
-  color: #43544a;
-  text-decoration: none;
-}
-
-.login {
-  border: 1px solid #d7e3da;
-  background: white;
-  border-radius: 9px;
-  padding: 10px 15px;
+.container {
+  width: min(100% - 40px, 960px);
+  margin: 0 auto;
 }
 
 .hero {
-  padding: 76px 20px 64px;
+  padding: 54px 0 42px;
   text-align: center;
-  background: linear-gradient(135deg, #e7f4e9, #f7f8f5 70%);
 }
 
 .eyebrow {
-  color: #278052;
-  font-size: 11px;
+  color: #16845b;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 1.5px;
+  letter-spacing: 2px;
 }
 
 .hero h1 {
-  margin: 20px 0;
-  font-size: clamp(32px, 5vw, 50px);
-  line-height: 1.35;
+  margin: 14px 0;
+  font-size: clamp(28px, 5vw, 40px);
 }
 
 .subtitle {
-  color: #68776e;
+  margin-bottom: 28px;
 }
 
-.search {
+.search-bar {
   display: flex;
-  max-width: 650px;
-  margin: 30px auto 15px;
-  padding: 6px;
-  gap: 8px;
-  background: white;
-  border: 1px solid #e0e7e0;
+  gap: 10px;
+  max-width: 660px;
+  margin: 0 auto;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid #e3eae5;
   border-radius: 14px;
-  box-shadow: 0 10px 35px #254a3010;
+  box-shadow: 0 8px 28px #173e2910;
 }
 
-.search input {
+.search-bar input {
   flex: 1;
+  width: 0;
   min-width: 0;
+  padding: 12px;
   border: 0;
   outline: none;
-  padding: 14px;
 }
 
-.search button,
-.employer button {
+.search-bar button,
+.notice button {
+  padding: 12px 22px;
+  color: #fff;
+  background: #16845b;
   border: 0;
   border-radius: 9px;
-  padding: 13px 22px;
-  background: #18794e;
-  color: white;
 }
 
-.hint {
-  color: #7c8b81;
-  font-size: 13px;
+.reset-button {
+  margin-top: 12px;
+  padding: 6px 12px;
+  color: #16845b;
+  background: transparent;
+  border: 0;
 }
 
 .jobs-section {
-  max-width: 1000px;
-  margin: 0 auto;
-  padding: 50px 24px;
+  padding: 26px;
+  background: #fff;
+  border: 1px solid #e8eeea;
+  border-radius: 18px;
 }
 
 .section-heading,
-.job-top,
-.job-meta,
-.employer {
+.job-title-row {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 20px;
+  justify-content: space-between;
+  gap: 16px;
 }
 
-.section-heading h2,
-.employer h2 {
-  margin: 8px 0;
-  font-size: 27px;
+.section-heading {
+  margin-bottom: 20px;
 }
 
-.section-heading > span {
-  color: #68776e;
+.section-heading h2 {
+  margin: 0 0 6px;
+  font-size: 21px;
+}
+
+.section-heading p {
+  margin: 0;
+}
+
+.job-count {
+  color: #16845b;
   font-size: 14px;
 }
 
 .job-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 18px;
-  margin-top: 25px;
+  gap: 12px;
 }
 
 .job-card {
-  padding: 22px;
-  border: 1px solid #e7ebe6;
-  border-radius: 15px;
-  background: white;
-  transition: transform 0.2s, box-shadow 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid #e8eeea;
+  border-radius: 12px;
+  transition: border-color 0.2s, transform 0.2s;
 }
 
 .job-card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 10px 25px #254a3010;
+  border-color: #8bc9aa;
+  transform: translateY(-2px);
 }
 
-.job-type {
-  color: #278052;
-  font-size: 12px;
-}
-
-.job-card h3 {
-  margin: 10px 0;
-}
-
-.job-top {
-  align-items: flex-start;
-}
-
-.job-top strong {
-  color: #e16d32;
-  font-size: 14px;
-  white-space: nowrap;
-}
-
-.job-meta {
+.job-title-row {
   justify-content: flex-start;
   flex-wrap: wrap;
-  color: #7b887f;
+}
+
+.job-title-row h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.salary {
+  color: #e67e22;
+  font-size: 16px;
+}
+
+.job-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.job-tags span {
+  padding: 5px 9px;
+  color: #52675b;
+  background: #eff7f1;
+  border-radius: 5px;
   font-size: 12px;
-  margin: 22px 0;
 }
 
-.detail {
-  width: 100%;
-  padding: 10px;
-  background: #eff7f0;
-  color: #18794e;
-  border: 0;
-  border-radius: 8px;
-}
-
-.empty {
-  padding: 35px 0;
-  color: #68776e;
-  text-align: center;
-}
-
-.employer {
-  max-width: 952px;
-  margin: 10px auto 55px;
-  padding: 30px;
-  border-radius: 18px;
-  background: #e8f1e8;
-}
-
-.employer p:not(.eyebrow) {
-  color: #68776e;
-}
-
-footer {
-  padding: 25px;
-  border-top: 1px solid #e9ede8;
-  color: #7b887f;
-  text-align: center;
+.location {
+  margin: 12px 0 0;
+  color: #77847d;
   font-size: 13px;
 }
 
+.job-status {
+  color: #16845b;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.notice {
+  padding: 30px 12px;
+  color: #77847d;
+  text-align: center;
+}
+
+.error {
+  color: #b42318;
+}
+
+.footer {
+  padding: 32px 0;
+  color: #8b968f;
+  font-size: 13px;
+  text-align: center;
+}
+
 @media (max-width: 600px) {
-  .navbar {
-    padding: 0 18px;
+  .topbar {
+    padding: 16px 20px;
   }
 
-  .navbar nav {
-    gap: 12px;
-  }
-
-  .navbar nav a {
-    font-size: 13px;
+  .topbar-note {
+    font-size: 12px;
   }
 
   .hero {
-    padding-top: 55px;
+    padding-top: 38px;
   }
 
-  .search {
-    flex-direction: column;
+  .search-bar {
+    gap: 4px;
   }
 
-  .search button {
-    width: 100%;
+  .search-bar button {
+    padding: 10px 12px;
   }
 
-  .employer {
-    margin: 10px 18px 35px;
+  .jobs-section {
+    padding: 16px;
+  }
+
+  .job-card {
     align-items: flex-start;
-    flex-direction: column;
+    padding: 16px;
   }
 }
 </style>
