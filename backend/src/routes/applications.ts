@@ -59,6 +59,47 @@ applicationsRouter.post('/jobs/:id/applications', requireAuth, async (req, res) 
   }
 })
 
+applicationsRouter.delete(
+  '/jobs/:id/applications',
+  requireAuth,
+  async (req, res) => {
+    const user = (req as AuthedRequest).user
+
+    if (!user) {
+      return res.status(401).json({ success: false, message: '登录凭证无效' })
+    }
+
+    const jobId = parseJobId(req.params.id)
+
+    if (jobId === null) {
+      return res.status(400).json({ success: false, message: '岗位 ID 不合法' })
+    }
+
+    try {
+      const job = await prisma.job.findUnique({ where: { id: jobId } })
+
+      if (!job) {
+        return res.status(404).json({ success: false, message: '岗位不存在' })
+      }
+
+      // 必须带 userId 条件，否则会删掉别人的投递；
+      // deleteMany 在记录不存在时返回 count 0，不抛 P2025，并发撤销也安全
+      const { count } = await prisma.application.deleteMany({
+        where: { userId: user.id, jobId },
+      })
+
+      if (count === 0) {
+        return res.status(404).json({ success: false, message: '未投递该岗位' })
+      }
+
+      res.status(200).json({ success: true })
+    } catch (error) {
+      console.error('撤销投递失败：', error)
+      res.status(500).json({ success: false, message: '撤销投递失败' })
+    }
+  },
+)
+
 applicationsRouter.get('/applications', requireAuth, async (req, res) => {
   const user = (req as AuthedRequest).user
 

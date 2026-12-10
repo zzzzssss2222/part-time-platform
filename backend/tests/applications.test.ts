@@ -32,6 +32,12 @@ function applyTo(jobId: number | string, token?: string) {
   return token ? req.set('Authorization', `Bearer ${token}`) : req
 }
 
+function withdrawFrom(jobId: number | string, token?: string) {
+  const req = request(app).delete(`/api/jobs/${jobId}/applications`)
+
+  return token ? req.set('Authorization', `Bearer ${token}`) : req
+}
+
 beforeEach(async () => {
   await prisma.application.deleteMany()
   await prisma.user.deleteMany()
@@ -100,6 +106,142 @@ describe('POST /api/jobs/:id/applications', () => {
       expect(res.body.success).toBe(false)
       expect(res.body.message).toBe('岗位 ID 不合法')
     }
+  })
+})
+
+describe('DELETE /api/jobs/:id/applications', () => {
+  it('已投递后撤销返回 200，且数据库里记录被删除', async () => {
+    const { token, user } = await registerAndLogin('alice@example.com')
+    const [jobId] = await firstJobIds(1)
+
+    await applyTo(jobId, token)
+
+    const res = await withdrawFrom(jobId, token)
+
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ success: true })
+
+    const record = await prisma.application.findUnique({
+      where: { userId_jobId: { userId: user.id, jobId } },
+    })
+
+    expect(record).toBeNull()
+  })
+
+  it('撤销之后可以再次投递同一岗位', async () => {
+    const { token } = await registerAndLogin('alice@example.com')
+    const [jobId] = await firstJobIds(1)
+
+    await applyTo(jobId, token)
+    await withdrawFrom(jobId, token)
+
+    const res = await applyTo(jobId, token)
+
+    expect(res.status).toBe(201)
+    expect(res.body.success).toBe(true)
+    expect(res.body.data.jobId).toBe(jobId)
+  })
+
+  it('重复撤销返回 404', async () => {
+    const { token } = await registerAndLogin('alice@example.com')
+    const [jobId] = await firstJobIds(1)
+
+    await applyTo(jobId, token)
+    await withdrawFrom(jobId, token)
+
+    const res = await withdrawFrom(jobId, token)
+
+    expect(res.status).toBe(404)
+    expect(res.body.success).toBe(false)
+    expect(res.body.message).toBe('未投递该岗位')
+  })
+
+  it('没有投递过就撤销返回 404', async () => {
+    const { token } = await registerAndLogin('alice@example.com')
+    const [jobId] = await firstJobIds(1)
+
+    const res = await withdrawFrom(jobId, token)
+
+    expect(res.status).toBe(404)
+    expect(res.body.success).toBe(false)
+    expect(res.body.message).toBe('未投递该岗位')
+  })
+
+  it('未登录时返回 401', async () => {
+    const [jobId] = await firstJobIds(1)
+
+    const res = await withdrawFrom(jobId)
+
+    expect(res.status).toBe(401)
+    expect(res.body.success).toBe(false)
+    expect(res.body.message).toBe('未提供登录凭证')
+  })
+
+  it('岗位 id 不合法时返回 400', async () => {
+    const { token } = await registerAndLogin('alice@example.com')
+
+    for (const id of ['abc', '1.5', '0', '2147483648']) {
+      const res = await withdrawFrom(id, token)
+
+      expect(res.status).toBe(400)
+      expect(res.body.success).toBe(false)
+      expect(res.body.message).toBe('岗位 ID 不合法')
+    }
+  })
+
+  it('岗位不存在时返回 404', async () => {
+    const { token } = await registerAndLogin('alice@example.com')
+
+    const res = await withdrawFrom(2147483647, token)
+
+    expect(res.status).toBe(404)
+    expect(res.body.success).toBe(false)
+    expect(res.body.message).toBe('岗位不存在')
+  })
+
+  it('不能撤销别人的投递', async () => {
+    const alice = await registerAndLogin('alice@example.com')
+    const bob = await registerAndLogin('bob@example.com')
+    const [jobId] = await firstJobIds(1)
+
+    await applyTo(jobId, bob.token)
+
+    const res = await withdrawFrom(jobId, alice.token)
+
+    expect(res.status).toBe(404)
+    expect(res.body.message).toBe('未投递该岗位')
+
+    const record = await prisma.application.findUnique({
+      where: { userId_jobId: { userId: bob.user.id, jobId } },
+    })
+
+    expect(record).not.toBeNull()
+  })
+
+  it('撤销后我的投递列表和详情页 applied 同步变化', async () => {
+    const { token } = await registerAndLogin('alice@example.com')
+    const [keptJobId, withdrawnJobId] = await firstJobIds(2)
+
+    await applyTo(keptJobId, token)
+    await applyTo(withdrawnJobId, token)
+
+    await withdrawFrom(withdrawnJobId, token)
+
+    const listRes = await request(app)
+      .get('/api/applications')
+      .set('Authorization', `Bearer ${token}`)
+
+    expect(listRes.status).toBe(200)
+    expect(listRes.body.total).toBe(1)
+    expect(listRes.body.data).toHaveLength(1)
+    expect(listRes.body.data[0].jobId).toBe(keptJobId)
+
+    const detailRes = await request(app)
+      .get(`/api/jobs/${withdrawnJobId}`)
+      .set('Authorization', `Bearer ${token}`)
+
+    expect(detailRes.status).toBe(200)
+    expect(detailRes.body.applied).toBe(false)
   })
 })
 

@@ -37,6 +37,8 @@ const hasMore = ref(false)
 const loading = ref(false)
 const loadingMore = ref(false)
 const errorMessage = ref('')
+const revokingId = ref<number | null>(null)
+const revokeError = ref('')
 
 function goLogin() {
   router.push({ path: '/login', query: { redirect: '/applications' } })
@@ -92,6 +94,49 @@ async function loadMore() {
   }
 }
 
+function removeFromList(id: number) {
+  items.value = items.value.filter((item) => item.id !== id)
+  total.value = Math.max(0, total.value - 1)
+
+  // 当前页删空了但后面还有数据时，补拉一页，避免出现空白列表
+  if (items.value.length === 0 && hasMore.value) {
+    loadMore()
+  }
+}
+
+async function revoke(item: ApplicationItem) {
+  if (!window.confirm(`确定撤销对「${item.job.title}」的投递吗？`)) {
+    return
+  }
+
+  revokingId.value = item.id
+  revokeError.value = ''
+
+  try {
+    await request(`/jobs/${item.jobId}/applications`, {
+      method: 'DELETE',
+      auth: true,
+    })
+    removeFromList(item.id)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      goLogin()
+      return
+    }
+
+    // 404 说明这条投递已经不在服务端了，本地列表也一并清掉
+    if (error instanceof ApiError && error.status === 404) {
+      removeFromList(item.id)
+      return
+    }
+
+    revokeError.value =
+      error instanceof Error ? error.message : '撤销投递失败，请稍后重试'
+  } finally {
+    revokingId.value = null
+  }
+}
+
 function formatTime(value: string) {
   return new Date(value).toLocaleString('zh-CN')
 }
@@ -128,8 +173,14 @@ onMounted(() => {
       <template v-else>
         <p class="applications-count">共 {{ total }} 条投递记录</p>
 
+        <p v-if="revokeError" class="revoke-error">{{ revokeError }}</p>
+
         <ul class="applications-list">
-          <li v-for="item in items" :key="item.id">
+          <li
+            v-for="item in items"
+            :key="item.id"
+            class="applications-item"
+          >
             <router-link
               class="applications-card"
               :to="{ name: 'job-detail', params: { id: item.job.id } }"
@@ -145,6 +196,14 @@ onMounted(() => {
                 投递于 {{ formatTime(item.createdAt) }}
               </p>
             </router-link>
+            <button
+              type="button"
+              class="revoke-button"
+              :disabled="revokingId === item.id"
+              @click="revoke(item)"
+            >
+              {{ revokingId === item.id ? '撤销中...' : '撤销' }}
+            </button>
           </li>
         </ul>
 
@@ -190,8 +249,43 @@ onMounted(() => {
   list-style: none;
 }
 
+.applications-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.revoke-button {
+  flex: none;
+  padding: 10px 18px;
+  color: #16845b;
+  background: #fff;
+  border: 1px solid #8bc9aa;
+  border-radius: 9px;
+  font-size: 14px;
+}
+
+.revoke-button:hover:not(:disabled) {
+  background: #f1f9f4;
+}
+
+.revoke-error {
+  margin: 0 0 12px;
+  color: #b42318;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .applications-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
 .applications-card {
   display: block;
+  flex: 1;
+  min-width: 0;
   padding: 18px 20px;
   background: #fff;
   border: 1px solid #e8eeea;

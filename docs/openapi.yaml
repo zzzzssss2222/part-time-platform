@@ -2,7 +2,7 @@ openapi: 3.0.3
 
 info:
   title: 兼职直聘 API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     接口分三组：岗位（`/api/jobs`，公开查看）、用户（`/api/auth`，注册 / 登录 / 当前用户）、
     投递（求职者投递岗位、查看自己的投递记录）。
@@ -24,6 +24,8 @@ info:
       由全局错误中间件统一返回 400 `{ success: false, message: "请求体不是合法 JSON" }`。
     - 鉴权使用 JWT（HS256，有效期 7 天），放在 `Authorization: Bearer <token>` 请求头里。
       密码使用 bcrypt 哈希存储，任何响应都不会出现密码或哈希。
+    - 撤销投递是**硬删除**：`applications` 表里对应行会被真正删除，撤销后可以重新投递同一岗位；
+      只能撤销自己的投递，别人的投递一律按「未投递该岗位」处理。
 
 servers:
   - url: http://localhost:3000
@@ -400,7 +402,8 @@ paths:
 
         - 同一用户同一岗位只能投一次，重复投递 → 409 `已投递过该岗位`
           （依赖数据库唯一索引判断，并发投递也安全）；
-        - 投递不可撤回；
+        - 投递后可以撤销，撤销接口为 `DELETE /api/jobs/{id}/applications`
+          （硬删除，撤销后可重新投递）；
         - `id` 校验规则与 `GET /api/jobs/{id}` 相同：非纯数字、小于 1 或超出上限 → 400；
         - 先查岗位再写记录，岗位不存在 → 404（不会落到兜底 404）。
       security:
@@ -475,6 +478,79 @@ paths:
               example:
                 success: false
                 message: 投递失败
+    delete:
+      tags:
+        - applications
+      operationId: withdrawApplication
+      summary: 撤销投递
+      description: |
+        撤销当前登录用户对该岗位的投递，需要 `Authorization: Bearer <token>`。
+
+        - 撤销是**硬删除**：`applications` 表里这一行会被真正删掉，撤销后可以重新投递同一岗位；
+        - 只能撤销自己的投递，别人的投递一律按「未投递该岗位」处理；
+        - `id` 校验规则与 `GET /api/jobs/{id}` 相同：非纯数字、小于 1 或超出上限 → 400；
+        - 岗位不存在 → 404 `岗位不存在`（不会落到兜底 404）；
+        - 当前用户没有投递过该岗位 → 404 `未投递该岗位`。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 要撤销投递的岗位 ID
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 2147483647
+          example: 1
+      responses:
+        '200':
+          description: 撤销成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+        '400':
+          description: 岗位 ID 不合法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 岗位 ID 不合法
+        '401':
+          description: |
+            凭证缺失、格式错误、过期或无效，文案见 `GET /api/auth/me`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 未提供登录凭证
+        '404':
+          description: |
+            岗位不存在（`岗位不存在`），或当前用户没有投递过该岗位（`未投递该岗位`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 未投递该岗位
+        '500':
+          description: 数据库删除失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 撤销投递失败
 
   /api/applications:
     get:
@@ -924,6 +1000,18 @@ components:
         hasMore:
           type: boolean
           description: 是否还有下一页
+          example: true
+
+    SuccessResponse:
+      type: object
+      description: 只表示操作成功的空响应体（如撤销投递）。
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
           example: true
 
     ErrorResponse:

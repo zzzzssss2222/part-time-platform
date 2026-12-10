@@ -49,6 +49,7 @@ npm run dev
 | POST | `/api/auth/login` | 登录，返回 JWT 与用户信息；邮箱不存在与密码错误统一 401 |
 | GET | `/api/auth/me` | 当前用户，需 `Authorization: Bearer <token>` |
 | POST | `/api/jobs/:id/applications` | 投递岗位，需登录；重复投递 409 |
+| DELETE | `/api/jobs/:id/applications` | 撤销投递，需登录；硬删除，撤销后可重新投递 |
 | GET | `/api/applications` | 我的投递列表，需登录，游标分页，最新在前 |
 | 任意 | 其他路径 | 兜底中间件返回 404 `接口不存在` |
 
@@ -88,7 +89,7 @@ npm run test:watch
 - 测试使用独立 schema `ptp_test`（见 `backend/.env.test`），不会污染开发数据
 - `tests/global-setup.ts` 会在每次跑测试前自动执行 migration 并写入固定 fixtures（3 条岗位）
 - `src/app.ts` 用 `require.main === module` 守卫监听逻辑，测试导入时不会占用端口
-- 目前覆盖：列表分页与关键词、详情 200/400/404、兜底 404，注册 / 登录 / me 的全部成功与错误分支，以及投递与我的投递列表（共 56 条）
+- 目前覆盖：列表分页与关键词、详情 200/400/404、兜底 404，注册 / 登录 / me 的全部成功与错误分支，以及投递、我的投递列表与撤销（共 65 条）
 - `JWT_SECRET` 在 CI 里由 workflow 的 `env` 提供；本地在 `.env.test` 里配置
 
 ## CI
@@ -119,6 +120,6 @@ npm run test:watch
 
 - `salary`、`location` 是字符串，无法按薪资排序或按区筛选
 - 前端从列表进详情再返回时，搜索关键词和滚动位置不会保留
-- 投递记录只有「已投递」一种状态，不能撤回、不能填写附言，也没有招聘方审核
+- 投递记录只有「已投递」一种状态，不能填写附言，也没有招聘方审核（撤销已支持，为硬删除）
 - 线上库混有约 1 万条「测试…」造数数据，需要清理
 - 没有结构化日志、监控与备份策略

@@ -25,6 +25,7 @@ const errorMessage = ref('')
 
 const applied = ref(false)
 const applying = ref(false)
+const revoking = ref(false)
 const applyError = ref('')
 
 async function loadJob() {
@@ -105,6 +106,47 @@ async function apply() {
   }
 }
 
+async function revoke() {
+  if (!token.value) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+
+  const title = job.value?.title ?? '该岗位'
+
+  if (!window.confirm(`确定撤销对「${title}」的投递吗？`)) {
+    return
+  }
+
+  revoking.value = true
+  applyError.value = ''
+
+  try {
+    await request(`/jobs/${encodeURIComponent(props.id)}/applications`, {
+      method: 'DELETE',
+      auth: true,
+    })
+    applied.value = false
+  } catch (error) {
+    // 404 说明这条投递已经不在服务端了，本地按未投递处理
+    if (error instanceof ApiError && error.status === 404) {
+      applied.value = false
+      return
+    }
+
+    if (error instanceof ApiError && error.status === 401) {
+      clearSession()
+      router.push({ path: '/login', query: { redirect: route.fullPath } })
+      return
+    }
+
+    applyError.value =
+      error instanceof Error ? error.message : '撤销投递失败，请稍后重试'
+  } finally {
+    revoking.value = false
+  }
+}
+
 onMounted(() => {
   loadJob()
 })
@@ -168,10 +210,12 @@ watch(
             <button
               type="button"
               class="apply-button"
-              :disabled="applied || applying"
-              @click="apply"
+              :class="{ secondary: applied }"
+              :disabled="applying || revoking"
+              @click="applied ? revoke() : apply()"
             >
-              <template v-if="applied">已投递</template>
+              <template v-if="revoking">撤销中...</template>
+              <template v-else-if="applied">撤销投递</template>
               <template v-else-if="applying">投递中...</template>
               <template v-else-if="!token">登录后投递</template>
               <template v-else>立即投递</template>
@@ -282,6 +326,20 @@ watch(
 
 .apply-button:disabled {
   background: #8b968f;
+}
+
+.apply-button.secondary {
+  color: #16845b;
+  background: #fff;
+  border: 1px solid #8bc9aa;
+}
+
+.apply-button.secondary:hover:not(:disabled) {
+  background: #f1f9f4;
+}
+
+.apply-button.secondary:disabled {
+  background: #fff;
 }
 
 .apply-error {
