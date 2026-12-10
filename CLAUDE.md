@@ -16,6 +16,7 @@ frontend/    Vue 3 单页应用
 |---|---|
 | 前端 | Vue 3 + TypeScript + Vite + vue-router 4 |
 | 后端 | Express 5 + TypeScript（tsx 直接运行） |
+| 鉴权 | JWT（jsonwebtoken，HS256，有效期 7 天）+ bcryptjs 密码哈希 |
 | 数据 | PostgreSQL 16 + Prisma 6 |
 | 测试 | Vitest + supertest |
 | 部署 | Nginx + pm2 + Docker（PostgreSQL 容器） |
@@ -28,6 +29,8 @@ frontend/    Vue 3 单页应用
 cd backend
 npm run dev
 ```
+
+`backend/.env` 除 `DATABASE_URL` 外还需要 `JWT_SECRET`（至少 32 个字符），缺失时后端启动即报错。
 
 前端（端口 5173，`/api` 由 Vite proxy 转发到 3000）：
 
@@ -42,9 +45,14 @@ npm run dev
 |---|---|---|
 | GET | `/api/jobs` | 岗位列表，游标分页（`keyword`、`cursor`、`limit`） |
 | GET | `/api/jobs/:id` | 岗位详情；非法 id 返回 400，查无返回 404 |
+| POST | `/api/auth/register` | 注册（`email`、`password`），返回 201 与用户信息，不返回密码 |
+| POST | `/api/auth/login` | 登录，返回 JWT 与用户信息；邮箱不存在与密码错误统一 401 |
+| GET | `/api/auth/me` | 当前用户，需 `Authorization: Bearer <token>` |
 | 任意 | 其他路径 | 兜底中间件返回 404 `接口不存在` |
 
 - 列表分页：`limit` 默认 20（取值 1–50），`cursor` 传上一页响应里的 `nextCursor`；响应含 `total`、`nextCursor`、`hasMore`
+- 密码规则：8 个字符起，UTF-8 编码不超过 72 字节（bcrypt 上限）；邮箱存储前 trim 并转小写
+- token 为 HS256、7 天有效；401 文案按「缺失 / 格式错误 / 过期 / 无效」区分
 - 完整契约见 `docs/openapi.yaml`（OpenAPI 3.0.3）
 
 ## 数据库
@@ -78,7 +86,8 @@ npm run test:watch
 - 测试使用独立 schema `ptp_test`（见 `backend/.env.test`），不会污染开发数据
 - `tests/global-setup.ts` 会在每次跑测试前自动执行 migration 并写入固定 fixtures（3 条岗位）
 - `src/app.ts` 用 `require.main === module` 守卫监听逻辑，测试导入时不会占用端口
-- 目前覆盖：列表分页与关键词、详情 200/400/404、兜底 404
+- 目前覆盖：列表分页与关键词、详情 200/400/404、兜底 404，以及注册 / 登录 / me 的全部成功与错误分支（共 40 条）
+- `JWT_SECRET` 在 CI 里由 workflow 的 `env` 提供；本地在 `.env.test` 里配置
 
 ## CI
 
@@ -106,7 +115,6 @@ npm run test:watch
 
 ## 已知待办
 
-- 没有用户体系与鉴权
 - `salary`、`location` 是字符串，无法按薪资排序或按区筛选
 - 前端从列表进详情再返回时，搜索关键词和滚动位置不会保留
 - 线上库混有约 1 万条「测试…」造数数据，需要清理
