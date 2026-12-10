@@ -15,54 +15,119 @@ app.use(cors({
 // 让 Express 能够解析 JSON 请求体
 app.use(express.json())
 
-// 岗位列表接口
+// 岗位列表接口（游标分页：cursor 传上一页最后一条的 id）
 app.get('/api/jobs', async (req, res) => {
-  try {
-    const keyword =
-      typeof req.query.keyword === 'string'
-        ? req.query.keyword.trim()
-        : ''
+  const keyword =
+    typeof req.query.keyword === 'string'
+      ? req.query.keyword.trim()
+      : ''
 
-    const jobs = await prisma.job.findMany({
-      where: keyword
-        ? {
-            OR: [
-              {
-                title: {
-                  contains: keyword,
-                  mode: 'insensitive',
-                },
-              },
-              {
-                location: {
-                  contains: keyword,
-                  mode: 'insensitive',
-                },
-              },
-              {
-                type: {
-                  contains: keyword,
-                  mode: 'insensitive',
-                },
-              },
-            ],
-          }
-        : undefined,
-      orderBy: {
-        id: 'asc',
-      },
+  const rawLimit =
+    typeof req.query.limit === 'string' ? req.query.limit.trim() : ''
+  const limit = rawLimit === '' ? 20 : Number(rawLimit)
+
+  if (rawLimit !== '' && (!/^\d+$/.test(rawLimit) || limit < 1 || limit > 50)) {
+    return res.status(400).json({
+      success: false,
+      message: 'limit 不合法',
     })
+  }
+
+  const rawCursor =
+    typeof req.query.cursor === 'string' ? req.query.cursor.trim() : ''
+  const cursor = Number(rawCursor)
+
+  if (
+    rawCursor !== '' &&
+    (!/^\d+$/.test(rawCursor) || cursor < 1 || cursor > 2147483647)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'cursor 不合法',
+    })
+  }
+
+  // 关键词条件列表和总数共用；cursor 只决定从哪一条之后开始取，不影响总数
+  const keywordWhere = keyword
+    ? {
+        OR: [
+          { title: { contains: keyword, mode: 'insensitive' as const } },
+          { location: { contains: keyword, mode: 'insensitive' as const } },
+          { type: { contains: keyword, mode: 'insensitive' as const } },
+        ],
+      }
+    : {}
+
+  const where = {
+    ...keywordWhere,
+    ...(rawCursor !== '' ? { id: { gt: cursor } } : {}),
+  }
+
+  try {
+    // 多取一条用来判断是否还有下一页
+    const [rows, total] = await Promise.all([
+      prisma.job.findMany({
+        where,
+        orderBy: {
+          id: 'asc',
+        },
+        take: limit + 1,
+      }),
+      prisma.job.count({
+        where: keywordWhere,
+      }),
+    ])
+
+    const hasMore = rows.length > limit
+    const jobs = hasMore ? rows.slice(0, limit) : rows
 
     res.json({
       success: true,
-      total: jobs.length,
+      total,
       data: jobs,
+      nextCursor: hasMore ? jobs[jobs.length - 1].id : null,
+      hasMore,
     })
   } catch (error) {
     console.error('获取岗位列表失败：', error)
     res.status(500).json({
       success: false,
       message: '获取岗位列表失败',
+    })
+  }
+})
+
+// 岗位详情接口
+app.get('/api/jobs/:id', async (req, res) => {
+  const raw = req.params.id
+  const id = Number(raw)
+
+  if (!/^\d+$/.test(raw) || id < 1 || id > 2147483647) {
+    return res.status(400).json({
+      success: false,
+      message: '岗位 ID 不合法',
+    })
+  }
+
+  try {
+    const job = await prisma.job.findUnique({ where: { id } })
+
+    if (!job) {
+      return res.status(404).json({
+        success: false,
+        message: '岗位不存在',
+      })
+    }
+
+    res.json({
+      success: true,
+      data: job,
+    })
+  } catch (error) {
+    console.error('获取岗位详情失败：', error)
+    res.status(500).json({
+      success: false,
+      message: '获取岗位详情失败',
     })
   }
 })
