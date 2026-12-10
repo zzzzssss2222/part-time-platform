@@ -1,0 +1,357 @@
+openapi: 3.0.3
+
+info:
+  title: 兼职直聘 API
+  version: 1.0.0
+  description: |
+    后端目前只有一个业务接口 `GET /api/jobs`，其余所有未匹配的请求都由兜底中间件返回 404。
+
+    约定：
+
+    - 所有响应均为 `application/json`，统一格式 `{ success, total?, data?, message? }`；
+      成功时 `success: true`，失败时 `success: false` 并带 `message`。
+    - 列表接口使用游标分页：`limit` 默认 20（取值 1–50），`cursor` 传上一页返回的 `nextCursor`；
+      `total` 是匹配总数，不受分页影响。
+    - 任何未匹配的路径或 HTTP 方法都会落到兜底中间件，返回 404
+      `{ success: false, message: "接口不存在" }`（因此 `POST /api/jobs` 也是 404）。
+      例外：`/api/jobs/{id}` 已单独实现，`GET /api/jobs/<非数字>` 会命中详情接口返回 400，
+      不再走兜底 404。
+    - 预检请求（OPTIONS）由 cors 中间件处理：仅当 `Origin` 为 `http://localhost:5173`
+      时返回 204 并带 CORS 头，其他 Origin 不设置 CORS 头。
+    - 若请求体声明为 `Content-Type: application/json` 但内容不是合法 JSON，
+      会在进入路由之前被 `express.json()` 拒绝，返回 400（Express 默认错误响应，非本项目的 JSON 格式）。
+
+servers:
+  - url: http://localhost:3000
+    description: 本地开发（cd backend && npm run dev）
+  - url: http://49.233.186.220
+    description: 线上环境（仅 HTTP，没有 HTTPS）
+
+tags:
+  - name: jobs
+    description: 岗位
+
+paths:
+  /api/jobs:
+    get:
+      tags:
+        - jobs
+      operationId: listJobs
+      summary: 获取岗位列表
+      description: |
+        返回岗位列表，按 `id` 升序排列，使用游标分页。
+
+        分页规则：
+
+        - `limit` 为每页条数，默认 20，取值范围 1–50；
+        - 首页不传 `cursor`；之后把上一页响应里的 `nextCursor` 原样传回来即可；
+        - 响应中 `hasMore` 为 `false` 时表示已到最后一页，此时 `nextCursor` 为 `null`；
+        - `total` 是满足关键词条件的总条数，与 `cursor` 无关，翻页过程中保持不变。
+
+        `keyword` 的匹配规则（与代码一致）：
+
+        - 对 `title`、`location`、`type` 三个字段做不区分大小写的包含匹配，三者之间为 OR；
+        - 前后空白会被 `trim()`；trim 后为空字符串时不做筛选，返回全部；
+        - 参数出现多次（如 `?keyword=a&keyword=b`，Express 解析为数组）或不是字符串时，
+          等同于未传，返回全部；
+        - 代码没有对 `%`、`_` 等字符做额外转义处理，其行为以数据库实际返回为准。
+      parameters:
+        - name: keyword
+          in: query
+          required: false
+          description: 搜索关键词，匹配岗位名称、工作地点或岗位类型
+          schema:
+            type: string
+          example: 餐饮
+        - name: cursor
+          in: query
+          required: false
+          description: 上一页响应里的 `nextCursor`；首页不传
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 2147483647
+          example: 20
+        - name: limit
+          in: query
+          required: false
+          description: 每页条数，默认 20
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+          example: 20
+      responses:
+        '200':
+          description: 查询成功（无匹配结果时返回空数组，`total` 为 0）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobListResponse'
+              example:
+                success: true
+                total: 1
+                data:
+                  - id: 1
+                    title: 周末餐厅服务员
+                    salary: 150–200 元/天
+                    location: 上海 · 静安区
+                    time: 周末兼职
+                    type: 餐饮服务
+                nextCursor: null
+                hasMore: false
+        '500':
+          description: 数据库查询失败（Prisma 抛错时进入 catch 分支）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 获取岗位列表失败
+
+  /api/jobs/{id}:
+    get:
+      tags:
+        - jobs
+      operationId: getJobById
+      summary: 获取岗位详情
+      description: |
+        按主键返回单个岗位。
+
+        `id` 必须是 1–2147483647 的整数（Postgres `integer` 的取值范围）：
+
+        - 非纯数字（`abc`、`1.5`、`1e3` 等）、小于 1、或超出上限 → 400，不查库；
+        - 格式合法但库里没有这条 → 404 `岗位不存在`（与兜底中间件的 `接口不存在` 是两条不同路径）。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 岗位 ID
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 2147483647
+          example: 1
+      responses:
+        '200':
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobDetailResponse'
+              example:
+                success: true
+                data:
+                  id: 1
+                  title: 周末餐厅服务员
+                  salary: 150–200 元/天
+                  location: 上海 · 静安区
+                  time: 周末兼职
+                  type: 餐饮服务
+        '400':
+          description: id 不是合法正整数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 岗位 ID 不合法
+        '404':
+          description: 岗位不存在（与兜底中间件返回的「接口不存在」不是同一个分支）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 岗位不存在
+        '500':
+          description: 数据库查询失败（Prisma 抛错时进入 catch 分支）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 获取岗位详情失败
+
+  /{unknownPath}:
+    description: >-
+      兜底中间件 `app.use(...)` 对任何未匹配的请求返回 404，与 HTTP 方法无关。
+      路径变量 `{unknownPath}` 仅用于在文档中表示「任意路径」，实际不存在这个路由。
+    get:
+      tags:
+        - fallback
+      operationId: fallbackGet
+      summary: 未匹配的 GET 请求
+      parameters:
+        - $ref: '#/components/parameters/unknownPath'
+      responses:
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+        - fallback
+      operationId: fallbackPost
+      summary: 未匹配的 POST 请求（含 POST /api/jobs）
+      parameters:
+        - $ref: '#/components/parameters/unknownPath'
+      responses:
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+        - fallback
+      operationId: fallbackPut
+      summary: 未匹配的 PUT 请求
+      parameters:
+        - $ref: '#/components/parameters/unknownPath'
+      responses:
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+        - fallback
+      operationId: fallbackPatch
+      summary: 未匹配的 PATCH 请求
+      parameters:
+        - $ref: '#/components/parameters/unknownPath'
+      responses:
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+        - fallback
+      operationId: fallbackDelete
+      summary: 未匹配的 DELETE 请求
+      parameters:
+        - $ref: '#/components/parameters/unknownPath'
+      responses:
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  parameters:
+    unknownPath:
+      name: unknownPath
+      in: path
+      required: true
+      description: 任意未匹配的路径（可包含多级，如 `api/nothing`）
+      schema:
+        type: string
+
+  responses:
+    NotFound:
+      description: 接口不存在（兜底中间件返回）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: 接口不存在
+
+  schemas:
+    Job:
+      type: object
+      description: 岗位。字段与 `prisma.job.findMany()` 默认返回的标量字段一致，没有关联对象。
+      required:
+        - id
+        - title
+        - salary
+        - location
+        - time
+        - type
+      properties:
+        id:
+          type: integer
+          description: 自增主键
+          example: 1
+        title:
+          type: string
+          description: 岗位名称
+          example: 周末餐厅服务员
+        salary:
+          type: string
+          description: 薪资描述（纯文本，不是数值，无法排序或比较）
+          example: 150–200 元/天
+        location:
+          type: string
+          description: 工作地点（纯文本）
+          example: 上海 · 静安区
+        time:
+          type: string
+          description: 工作时间描述（纯文本）
+          example: 周末兼职
+        type:
+          type: string
+          description: 岗位类型（纯文本）
+          example: 餐饮服务
+
+    JobListResponse:
+      type: object
+      required:
+        - success
+        - total
+        - data
+        - nextCursor
+        - hasMore
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
+          example: true
+        total:
+          type: integer
+          description: 满足关键词条件的总条数，与分页无关，翻页过程中保持不变
+          example: 3
+        data:
+          type: array
+          description: 本页数据，按 `id` 升序，最多 `limit` 条
+          items:
+            $ref: '#/components/schemas/Job'
+        nextCursor:
+          type: integer
+          nullable: true
+          description: 下一页的游标（本页最后一条的 id）；`hasMore` 为 false 时为 null
+          example: 20
+        hasMore:
+          type: boolean
+          description: 是否还有下一页
+          example: true
+
+    JobDetailResponse:
+      type: object
+      required:
+        - success
+        - data
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
+          example: true
+        data:
+          $ref: '#/components/schemas/Job'
+
+    ErrorResponse:
+      type: object
+      required:
+        - success
+        - message
+      properties:
+        success:
+          type: boolean
+          enum:
+            - false
+          example: false
+        message:
+          type: string
+          description: 错误说明
+          example: 接口不存在
