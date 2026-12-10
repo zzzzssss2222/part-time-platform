@@ -18,3 +18,13 @@ model Job {
 
   @@map("jobs")
 }
+
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  role         String   @default("seeker")
+  createdAt    DateTime @default(now())
+
+  @@map("users")
+}

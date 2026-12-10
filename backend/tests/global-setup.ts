@@ -13,6 +13,7 @@ export default async function setup() {
   const { PrismaClient } = await import('../src/generated/prisma/client')
   const prisma = new PrismaClient()
 
+  await prisma.user.deleteMany()
   await prisma.job.deleteMany()
   await prisma.job.createMany({
     data: [

@@ -26,6 +26,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/part_time_platform?schema=ptp_test
+      JWT_SECRET: ci-test-secret-0123456789abcdef0123456789
 
     defaults:
       run:

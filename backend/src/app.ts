@@ -1,9 +1,9 @@
 import 'dotenv/config'
-import { PrismaClient } from './generated/prisma/client'
-import express from 'express'
+import express, { type NextFunction, type Request, type Response } from 'express'
 import cors from 'cors'
+import { prisma } from './lib/prisma'
+import { authRouter } from './routes/auth'
 
-const prisma = new PrismaClient()
 const app = express()
 const PORT = 3000
 
@@ -14,6 +14,9 @@ app.use(cors({
 
 // 让 Express 能够解析 JSON 请求体
 app.use(express.json())
+
+// 注册、登录、当前用户
+app.use('/api/auth', authRouter)
 
 // 岗位列表接口（游标分页：cursor 传上一页最后一条的 id）
 app.get('/api/jobs', async (req, res) => {
@@ -137,6 +140,26 @@ app.use((_req, res) => {
   res.status(404).json({
     success: false,
     message: '接口不存在',
+  })
+})
+
+// 兜底错误处理：把 express.json() 的解析失败也转成统一响应格式
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { type?: unknown }).type === 'entity.parse.failed'
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: '请求体不是合法 JSON',
+    })
+  }
+
+  console.error('未处理的错误：', error)
+  res.status(500).json({
+    success: false,
+    message: '服务器内部错误',
   })
 })
 
