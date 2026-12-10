@@ -48,6 +48,8 @@ npm run dev
 | POST | `/api/auth/register` | 注册（`email`、`password`），返回 201 与用户信息，不返回密码 |
 | POST | `/api/auth/login` | 登录，返回 JWT 与用户信息；邮箱不存在与密码错误统一 401 |
 | GET | `/api/auth/me` | 当前用户，需 `Authorization: Bearer <token>` |
+| POST | `/api/jobs/:id/applications` | 投递岗位，需登录；重复投递 409 |
+| GET | `/api/applications` | 我的投递列表，需登录，游标分页，最新在前 |
 | 任意 | 其他路径 | 兜底中间件返回 404 `接口不存在` |
 
 - 列表分页：`limit` 默认 20（取值 1–50），`cursor` 传上一页响应里的 `nextCursor`；响应含 `total`、`nextCursor`、`hasMore`
@@ -58,7 +60,7 @@ npm run dev
 ## 数据库
 
 - 连接串在 `backend/.env` 的 `DATABASE_URL`，不要提交到仓库
-- 模型定义：`backend/prisma/schema.prisma`（目前只有 `Job`）
+- 模型定义：`backend/prisma/schema.prisma`（`Job`、`User`、`Application`）
 - 修改模型后：
 
 ```bash
@@ -86,7 +88,7 @@ npm run test:watch
 - 测试使用独立 schema `ptp_test`（见 `backend/.env.test`），不会污染开发数据
 - `tests/global-setup.ts` 会在每次跑测试前自动执行 migration 并写入固定 fixtures（3 条岗位）
 - `src/app.ts` 用 `require.main === module` 守卫监听逻辑，测试导入时不会占用端口
-- 目前覆盖：列表分页与关键词、详情 200/400/404、兜底 404，以及注册 / 登录 / me 的全部成功与错误分支（共 40 条）
+- 目前覆盖：列表分页与关键词、详情 200/400/404、兜底 404，注册 / 登录 / me 的全部成功与错误分支，以及投递与我的投递列表（共 56 条）
 - `JWT_SECRET` 在 CI 里由 workflow 的 `env` 提供；本地在 `.env.test` 里配置
 
 ## CI

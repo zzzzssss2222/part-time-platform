@@ -2,7 +2,8 @@ import 'dotenv/config'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import cors from 'cors'
 import { prisma } from './lib/prisma'
-import { authRouter } from './routes/auth'
+import { authRouter, optionalAuth, type AuthedRequest } from './routes/auth'
+import { applicationsRouter } from './routes/applications'
 
 const app = express()
 const PORT = 3000
@@ -17,6 +18,9 @@ app.use(express.json())
 
 // 注册、登录、当前用户
 app.use('/api/auth', authRouter)
+
+// 投递岗位、我的投递列表
+app.use('/api', applicationsRouter)
 
 // 岗位列表接口（游标分页：cursor 传上一页最后一条的 id）
 app.get('/api/jobs', async (req, res) => {
@@ -100,8 +104,8 @@ app.get('/api/jobs', async (req, res) => {
   }
 })
 
-// 岗位详情接口
-app.get('/api/jobs/:id', async (req, res) => {
+// 岗位详情接口（optionalAuth：带 token 时额外返回 applied，不带也能正常查看）
+app.get('/api/jobs/:id', optionalAuth, async (req, res) => {
   const raw = req.params.id
   const id = Number(raw)
 
@@ -122,9 +126,19 @@ app.get('/api/jobs/:id', async (req, res) => {
       })
     }
 
+    const user = (req as AuthedRequest).user
+    const applied = user
+      ? Boolean(
+          await prisma.application.findUnique({
+            where: { userId_jobId: { userId: user.id, jobId: id } },
+          }),
+        )
+      : false
+
     res.json({
       success: true,
       data: job,
+      applied,
     })
   } catch (error) {
     console.error('获取岗位详情失败：', error)

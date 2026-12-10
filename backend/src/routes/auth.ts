@@ -16,13 +16,13 @@ const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing', BCRYPT_ROUNDS)
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-interface AuthUser {
+export interface AuthUser {
   id: number
   email: string
   role: string
 }
 
-interface AuthedRequest extends Request {
+export interface AuthedRequest extends Request {
   user?: AuthUser
 }
 
@@ -79,25 +79,26 @@ function signToken(user: AuthUser): string {
   })
 }
 
-export async function requireAuth(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) {
+type AuthResult =
+  | { ok: true; user: AuthUser }
+  | { ok: false; status: 401 | 500; message: string }
+
+// requireAuth 和 optionalAuth 共用的解析流程：读头 → 验签 → 回查用户
+async function resolveAuth(req: Request): Promise<AuthResult> {
   const header = req.headers.authorization
 
   if (!header) {
-    return res.status(401).json({ success: false, message: '未提供登录凭证' })
+    return { ok: false, status: 401, message: '未提供登录凭证' }
   }
 
   if (!header.startsWith('Bearer ')) {
-    return res.status(401).json({ success: false, message: '登录凭证格式错误' })
+    return { ok: false, status: 401, message: '登录凭证格式错误' }
   }
 
   const token = header.slice('Bearer '.length).trim()
 
   if (!token) {
-    return res.status(401).json({ success: false, message: '登录凭证格式错误' })
+    return { ok: false, status: 401, message: '登录凭证格式错误' }
   }
 
   let subject: unknown
@@ -106,20 +107,20 @@ export async function requireAuth(
     const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] })
 
     if (typeof payload === 'string') {
-      return res.status(401).json({ success: false, message: '登录凭证无效' })
+      return { ok: false, status: 401, message: '登录凭证无效' }
     }
 
     subject = payload.sub
   } catch (error) {
     const message =
       error instanceof TokenExpiredError ? '登录凭证已过期' : '登录凭证无效'
-    return res.status(401).json({ success: false, message })
+    return { ok: false, status: 401, message }
   }
 
   const userId = Number(subject)
 
   if (!Number.isInteger(userId) || userId < 1 || userId > 2147483647) {
-    return res.status(401).json({ success: false, message: '登录凭证无效' })
+    return { ok: false, status: 401, message: '登录凭证无效' }
   }
 
   try {
@@ -130,15 +131,46 @@ export async function requireAuth(
     })
 
     if (!user) {
-      return res.status(401).json({ success: false, message: '登录凭证无效' })
+      return { ok: false, status: 401, message: '登录凭证无效' }
     }
 
-    ;(req as AuthedRequest).user = user
-    next()
+    return { ok: true, user }
   } catch (error) {
     console.error('查询登录用户失败：', error)
-    res.status(500).json({ success: false, message: '获取当前用户失败' })
+    return { ok: false, status: 500, message: '获取当前用户失败' }
   }
+}
+
+export async function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const result = await resolveAuth(req)
+
+  if (!result.ok) {
+    return res
+      .status(result.status)
+      .json({ success: false, message: result.message })
+  }
+
+  ;(req as AuthedRequest).user = result.user
+  next()
+}
+
+// 用于公开接口：带了有效 token 就把用户挂到 req.user，没带或无效都静默放行
+export async function optionalAuth(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+) {
+  const result = await resolveAuth(req)
+
+  if (result.ok) {
+    ;(req as AuthedRequest).user = result.user
+  }
+
+  next()
 }
 
 export const authRouter = Router()

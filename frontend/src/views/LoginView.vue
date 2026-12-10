@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { login } from '../auth'
 
+const route = useRoute()
 const router = useRouter()
 const email = ref('')
 const password = ref('')
@@ -15,7 +16,9 @@ async function submit() {
 
   try {
     await login(email.value, password.value)
-    router.push('/')
+    router.push(
+      typeof route.query.redirect === 'string' ? route.query.redirect : '/',
+    )
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '登录失败'
   } finally {
@@ -55,7 +58,11 @@ async function submit() {
 
       <p class="auth-switch">
         还没有账号？
-        <router-link to="/register">去注册</router-link>
+        <router-link
+          :to="{ path: '/register', query: { redirect: route.query.redirect } }"
+        >
+          去注册
+        </router-link>
       </p>
     </section>
   </main>

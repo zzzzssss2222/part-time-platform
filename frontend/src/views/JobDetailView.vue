@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { clearSession, token } from '../auth'
+import { ApiError, request } from '../api'
 
 interface Job {
   id: number
@@ -12,19 +15,33 @@ interface Job {
 
 const props = defineProps<{ id: string }>()
 
+const route = useRoute()
+const router = useRouter()
+
 const job = ref<Job | null>(null)
 const loading = ref(false)
 const notFound = ref(false)
 const errorMessage = ref('')
 
+const applied = ref(false)
+const applying = ref(false)
+const applyError = ref('')
+
 async function loadJob() {
   loading.value = true
   notFound.value = false
   errorMessage.value = ''
+  applyError.value = ''
+  applied.value = false
   job.value = null
 
   try {
-    const response = await fetch(`/api/jobs/${encodeURIComponent(props.id)}`)
+    // 带上 token 时后端会额外返回 applied，告诉当前用户是否已经投过
+    const response = await fetch(`/api/jobs/${encodeURIComponent(props.id)}`, {
+      headers: token.value
+        ? { Authorization: `Bearer ${token.value}` }
+        : undefined,
+    })
 
     // 后端用 400（id 不合法）和 404（查无此岗）表示「没有这个岗位」
     if (response.status === 400 || response.status === 404) {
@@ -43,12 +60,48 @@ async function loadJob() {
     }
 
     job.value = result.data
+    applied.value = result.applied === true
   } catch (error) {
     console.error('加载岗位详情失败：', error)
     errorMessage.value =
       '岗位详情加载失败，请确认后端服务正在运行，然后重试。'
   } finally {
     loading.value = false
+  }
+}
+
+async function apply() {
+  if (!token.value) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+
+  applying.value = true
+  applyError.value = ''
+
+  try {
+    await request(`/jobs/${encodeURIComponent(props.id)}/applications`, {
+      method: 'POST',
+      auth: true,
+    })
+    applied.value = true
+  } catch (error) {
+    // 409 说明已经投过了（比如另一个标签页先投的），直接切到已投递
+    if (error instanceof ApiError && error.status === 409) {
+      applied.value = true
+      return
+    }
+
+    if (error instanceof ApiError && error.status === 401) {
+      clearSession()
+      router.push({ path: '/login', query: { redirect: route.fullPath } })
+      return
+    }
+
+    applyError.value =
+      error instanceof Error ? error.message : '投递失败，请稍后重试'
+  } finally {
+    applying.value = false
   }
 }
 
@@ -108,7 +161,24 @@ watch(
           </div>
         </dl>
 
-        <p class="detail-status">招聘中</p>
+        <div class="detail-footer">
+          <p class="detail-status">招聘中</p>
+
+          <div class="detail-actions">
+            <button
+              type="button"
+              class="apply-button"
+              :disabled="applied || applying"
+              @click="apply"
+            >
+              <template v-if="applied">已投递</template>
+              <template v-else-if="applying">投递中...</template>
+              <template v-else-if="!token">登录后投递</template>
+              <template v-else>立即投递</template>
+            </button>
+            <p v-if="applyError" class="apply-error">{{ applyError }}</p>
+          </div>
+        </div>
       </article>
     </section>
   </main>
@@ -181,9 +251,42 @@ watch(
   font-size: 15px;
 }
 
+.detail-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 24px;
+  flex-wrap: wrap;
+}
+
 .detail-status {
-  margin: 24px 0 0;
+  margin: 0;
   color: #16845b;
+  font-size: 13px;
+}
+
+.detail-actions {
+  text-align: right;
+}
+
+.apply-button {
+  padding: 12px 24px;
+  color: #fff;
+  background: #16845b;
+  border: 0;
+  border-radius: 9px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.apply-button:disabled {
+  background: #8b968f;
+}
+
+.apply-error {
+  margin: 8px 0 0;
+  color: #b42318;
   font-size: 13px;
 }
 

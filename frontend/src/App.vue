@@ -20,6 +20,7 @@ function handleLogout() {
 
       <nav class="topbar-auth">
         <template v-if="user">
+          <router-link class="link-button" to="/applications">我的投递</router-link>
           <span class="topbar-user">{{ user.email }}</span>
           <button type="button" class="link-button" @click="handleLogout">
             退出

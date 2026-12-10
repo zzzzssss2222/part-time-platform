@@ -2,9 +2,10 @@ openapi: 3.0.3
 
 info:
   title: 兼职直聘 API
-  version: 1.1.0
+  version: 1.2.0
   description: |
-    接口分两组：岗位（`/api/jobs`，公开）与用户（`/api/auth`，注册 / 登录 / 当前用户）。
+    接口分三组：岗位（`/api/jobs`，公开查看）、用户（`/api/auth`，注册 / 登录 / 当前用户）、
+    投递（求职者投递岗位、查看自己的投递记录）。
     其余所有未匹配的请求都由兜底中间件返回 404。
 
     约定：
@@ -35,6 +36,8 @@ tags:
     description: 岗位
   - name: auth
     description: 用户与鉴权
+  - name: applications
+    description: 投递
 
 paths:
   /api/jobs:
@@ -130,6 +133,13 @@ paths:
 
         - 非纯数字（`abc`、`1.5`、`1e3` 等）、小于 1、或超出上限 → 400，不查库；
         - 格式合法但库里没有这条 → 404 `岗位不存在`（与兜底中间件的 `接口不存在` 是两条不同路径）。
+
+        接口本身是公开的：不带 token 也能查看。带上有效的 `Authorization: Bearer <token>` 时，
+        响应会额外带 `applied` 字段，表示当前用户是否已经投递过这个岗位；
+        token 无效或过期时按未登录处理（不返回 401，`applied` 恒为 false）。
+      security:
+        - {}
+        - bearerAuth: []
       parameters:
         - name: id
           in: path
@@ -157,6 +167,7 @@ paths:
                   location: 上海 · 静安区
                   time: 周末兼职
                   type: 餐饮服务
+                applied: false
         '400':
           description: id 不是合法正整数
           content:
@@ -377,6 +388,184 @@ paths:
               example:
                 success: false
                 message: 获取当前用户失败
+
+  /api/jobs/{id}/applications:
+    post:
+      tags:
+        - applications
+      operationId: applyToJob
+      summary: 投递岗位
+      description: |
+        当前登录用户投递指定岗位，需要 `Authorization: Bearer <token>`。
+
+        - 同一用户同一岗位只能投一次，重复投递 → 409 `已投递过该岗位`
+          （依赖数据库唯一索引判断，并发投递也安全）；
+        - 投递不可撤回；
+        - `id` 校验规则与 `GET /api/jobs/{id}` 相同：非纯数字、小于 1 或超出上限 → 400；
+        - 先查岗位再写记录，岗位不存在 → 404（不会落到兜底 404）。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 要投递的岗位 ID
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 2147483647
+          example: 1
+      responses:
+        '201':
+          description: 投递成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationCreateResponse'
+              example:
+                success: true
+                data:
+                  id: 1
+                  jobId: 1
+                  createdAt: '2026-12-10T11:53:25.123Z'
+        '400':
+          description: 岗位 ID 不合法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 岗位 ID 不合法
+        '401':
+          description: |
+            凭证缺失、格式错误、过期或无效，文案见 `GET /api/auth/me`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 未提供登录凭证
+        '404':
+          description: 岗位不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 岗位不存在
+        '409':
+          description: 已经投递过该岗位
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 已投递过该岗位
+        '500':
+          description: 数据库写入失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 投递失败
+
+  /api/applications:
+    get:
+      tags:
+        - applications
+      operationId: listMyApplications
+      summary: 我的投递列表
+      description: |
+        返回当前登录用户自己的投递记录，需要 `Authorization: Bearer <token>`。
+
+        与岗位列表不同，这里**按投递时间倒序排列（最新投递在最前）**，
+        所以游标语义是「取 id 小于 `cursor` 的记录」。
+
+        分页规则与 `GET /api/jobs` 一致：`limit` 默认 20（1–50），
+        `cursor` 传上一页的 `nextCursor`，`total` 是该用户全部投递条数，不受分页影响。
+
+        每条记录内联完整的岗位信息（`job`）；只能看到自己的投递，看不到别人的。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: 上一页响应里的 `nextCursor`；首页不传
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 2147483647
+          example: 20
+        - name: limit
+          in: query
+          required: false
+          description: 每页条数，默认 20
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+          example: 20
+      responses:
+        '200':
+          description: 查询成功（没有投递记录时 `total` 为 0、`data` 为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationListResponse'
+              example:
+                success: true
+                total: 1
+                data:
+                  - id: 1
+                    jobId: 1
+                    createdAt: '2026-12-10T11:53:25.123Z'
+                    job:
+                      id: 1
+                      title: 周末餐厅服务员
+                      salary: 150–200 元/天
+                      location: 上海 · 静安区
+                      time: 周末兼职
+                      type: 餐饮服务
+                nextCursor: null
+                hasMore: false
+        '400':
+          description: '`limit` 或 `cursor` 不合法'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: limit 不合法
+        '401':
+          description: |
+            凭证缺失、格式错误、过期或无效，文案见 `GET /api/auth/me`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 未提供登录凭证
+        '500':
+          description: 数据库查询失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: 获取投递列表失败
 
   /{unknownPath}:
     description: >-
@@ -631,6 +820,7 @@ components:
       required:
         - success
         - data
+        - applied
       properties:
         success:
           type: boolean
@@ -639,6 +829,102 @@ components:
           example: true
         data:
           $ref: '#/components/schemas/Job'
+        applied:
+          type: boolean
+          description: |
+            当前登录用户是否已经投递过该岗位。只有带上有效 token 时才可能为 true，
+            未登录、token 无效或过期时恒为 false。
+          example: false
+
+    ApplicationCreateResponse:
+      type: object
+      required:
+        - success
+        - data
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
+          example: true
+        data:
+          type: object
+          required:
+            - id
+            - jobId
+            - createdAt
+          properties:
+            id:
+              type: integer
+              description: 投递记录主键
+              example: 1
+            jobId:
+              type: integer
+              description: 投递的岗位 ID
+              example: 1
+            createdAt:
+              type: string
+              format: date-time
+              description: 投递时间（ISO 8601）
+              example: '2026-12-10T11:53:25.123Z'
+
+    Application:
+      type: object
+      description: 一条投递记录，内联完整的岗位信息。
+      required:
+        - id
+        - jobId
+        - createdAt
+        - job
+      properties:
+        id:
+          type: integer
+          description: 投递记录主键
+          example: 1
+        jobId:
+          type: integer
+          description: 投递的岗位 ID
+          example: 1
+        createdAt:
+          type: string
+          format: date-time
+          description: 投递时间（ISO 8601）
+          example: '2026-12-10T11:53:25.123Z'
+        job:
+          $ref: '#/components/schemas/Job'
+
+    ApplicationListResponse:
+      type: object
+      required:
+        - success
+        - total
+        - data
+        - nextCursor
+        - hasMore
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
+          example: true
+        total:
+          type: integer
+          description: 该用户全部投递条数，与分页无关
+          example: 2
+        data:
+          type: array
+          description: 本页数据，按投递时间倒序（最新在前），最多 `limit` 条
+          items:
+            $ref: '#/components/schemas/Application'
+        nextCursor:
+          type: integer
+          nullable: true
+          description: 下一页的游标（本页最后一条的 id）；`hasMore` 为 false 时为 null
+          example: 20
+        hasMore:
+          type: boolean
+          description: 是否还有下一页
+          example: true
 
     ErrorResponse:
       type: object

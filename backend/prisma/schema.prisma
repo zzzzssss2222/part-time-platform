@@ -16,6 +16,8 @@ model Job {
   time     String
   type     String
 
+  applications Application[]
+
   @@map("jobs")
 }
 
@@ -26,5 +28,21 @@ model User {
   role         String   @default("seeker")
   createdAt    DateTime @default(now())
 
+  applications Application[]
+
   @@map("users")
+}
+
+model Application {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  jobId     Int
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job  Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  // 同一用户同一岗位只能投一次，由数据库唯一索引保证并发安全
+  @@unique([userId, jobId])
+  @@map("applications")
 }
